@@ -21,7 +21,7 @@ jobs:
       - name: Check the guided days and the market balance
         run: node lesson-test.js && node balance-test.js
       - name: Collect the site
-        run: mkdir _site && cp index.html _site/
+        run: mkdir _site && cp -R index.html manifest.webmanifest sw.js icons _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
       - id: deployment
