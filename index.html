@@ -730,13 +730,14 @@ function runBot(day, kind, seed, equity = CFG.acct.start) {
    7. SAVING: localStorage when allowed, memory when not
    ================================================================== */
 const SAVE_KEY = 'openingBell.v1';
+let keepRun = () => { }; // set below: puts the day being played into the save, so it can never disagree with cash and streak
 const Save = {
   mem: null, ok: true,
-  fresh() { return { v: 1, seed: Math.floor(Math.random() * 1e9), day: 1, attempt: 0, cash: CFG.acct.start, xp: 0, rank: 0, boss: false, bossWait: 0, streak: 0, bestStreak: 0, refunds: 0, trades: [], cards: {}, goal: null, goalsDone: 0, daily: {}, lastPlayed: 0, grades: {}, dodged: 0, hat: 'none', risk: 1,
+  fresh() { return { v: 1, seed: Math.floor(Math.random() * 1e9), day: 1, attempt: 0, cash: CFG.acct.start, xp: 0, rank: 0, boss: false, bossWait: 0, streak: 0, bestStreak: 0, refunds: 0, trades: [], cards: {}, goal: null, goalsDone: 0, daily: {}, lastPlayed: 0, grades: {}, dodged: 0, hat: 'none', risk: 1, live: {},
     set: { music: .5, sfx: .8, cb: false, motion: 'auto', assists: true } }; },
   load() { let d = null; try { d = JSON.parse(localStorage.getItem(SAVE_KEY)); } catch (e) { this.ok = false; }
     const f = this.fresh(); if (d && d.v === 1) { d.set = Object.assign(f.set, d.set || {}); this.mem = Object.assign(f, d); } else this.mem = f; return this.mem; },
-  write() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.mem)); } catch (e) { this.ok = false; } },
+  write() { keepRun(); try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.mem)); } catch (e) { this.ok = false; } },
   reset() { const set = this.mem.set; this.mem = this.fresh(); this.mem.set = set; this.write(); return this.mem; }
 };
 
@@ -1072,7 +1073,7 @@ function dayOptions() {
   if (S.boss) return { boss: BOSS_ORDER[S.rank] }; const r = makeRng('twist' + S.seed + d); return d > 7 && r.chance(.36) ? { twist: r.pick(Object.keys(TWISTS)) } : {};
 }
 function startPre(kind) {
-  closeOverlay(); Sound.target = .2; if (kind === 'career' && LESSONS[S.day]) { pre = { kind, o: dayOptions(), stocks: [] }; launch(lessonStock(S.day)); return; }
+  closeOverlay(); if (resumeDay(kind)) return; Sound.target = .2; if (kind === 'career' && LESSONS[S.day]) { pre = { kind, o: dayOptions(), stocks: [] }; launch(lessonStock(S.day)); return; }
   const o = kind === 'daily' ? {} : dayOptions(), seed = kind === 'daily' ? 'daily:' + today() : S.seed + ':' + S.day + ':' + S.attempt;
   const stocks = makePremarket(seed, { rank: kind === 'daily' ? 4 : S.rank, bull: o.bull }); pre = { kind, o, stocks };
   if (kind === 'daily') { const r = makeRng('dt' + seed); if (r.chance(.4)) pre.o = { twist: r.pick(Object.keys(TWISTS)) }; }
@@ -1084,11 +1085,40 @@ function startPre(kind) {
 function icons(root) { root.querySelectorAll('canvas[data-ico]').forEach(cv => { const { c, w, h } = fitCanvas(cv); c.clearRect(0, 0, w, h); drawLogoIcon(c, cv.dataset.ico, w / 2, h, h); }); }
 function choose(i) { if (mode !== 'pre' || !pre) return; Sound.init(); Sound.play('click'); launch(pre.stocks[i]); }
 function launch(stock) {
-  const o = pre.o, kind = pre.kind, day = generateDay(stock, o); if (kind === 'career') { S.attempt++; S.lastPlayed = Date.now(); } else if (kind === 'daily') S.daily[today()] = { started: true }; Save.write();
-  const shorts = kind === 'daily' || S.day >= 6, eq = kind === 'daily' ? CFG.acct.start : S.cash;
-  begin({ kind, day, stock, o, date: today(), s: new Session(day, eq), show: kind === 'daily' ? { vol: true, vwap: true } : { vol: S.day >= 2, vwap: S.day >= 4, volAvg: S.rank >= 2, bands: S.rank >= 3, timer: S.rank >= 1 }, shorts, riskOn: kind === 'daily' || S.day >= 3, coach: kind === 'career' && LESSONS[S.day] ? {} : null });
-  if (run.coach) run.coach.gen = COACH[S.day](run); else if (kind === 'career') S.toured = true;
-  Sound.play('bell'); if (!run.coach) say(kind === 'career' && pre.o.boss ? BOSSES[pre.o.boss].tip : pickLine('open'), 2, 3.5);
+  const { o, kind } = pre; if (kind === 'career') { S.attempt++; S.lastPlayed = Date.now(); } else S.daily[today()] = { started: true };
+  openDay(kind, stock, o, generateDay(stock, o)); if (kind === 'career' && !run.lesson) S.toured = true; Save.write();
+  Sound.play('bell'); if (!run.coach) say(kind === 'career' && o.boss ? BOSSES[o.boss].tip : pickLine('open'), 2, 3.5);
+}
+function openDay(kind, stock, o, day) {
+  const free = kind === 'daily';
+  begin({ kind, day, stock, o, date: today(), s: new Session(day, free ? CFG.acct.start : S.cash), show: free ? { vol: true, vwap: true } : { vol: S.day >= 2, vwap: S.day >= 4, volAvg: S.rank >= 2, bands: S.rank >= 3, timer: S.rank >= 1 }, shorts: free || S.day >= 6, riskOn: free || S.day >= 3, coach: !free && LESSONS[S.day] ? {} : null, log: [] });
+  if (run.coach) run.coach.gen = COACH[S.day](run);
+}
+
+/* ---- leaving a day and coming back ----
+   A day in progress lives in S.live[kind]. The market is rebuilt from its stock, and the session and run fields are copied back.
+   A lesson is a paused generator, which cannot be saved, so its steps are logged as [tick, trade inputs so far, answer, aiming] and replayed. */
+const KEEP = ['xp', 'goalDone', 'lastR', 'newsSeen', 'focus', 'idleT', 'countdown', 'log'];
+let replaying = false;
+keepRun = () => {
+  const r = run; if (!r || r.over || replaying || r.kind === 'practice') return; const { day, events, ...s } = r.s, x = {}; for (const k of KEEP) x[k] = r[k];
+  S.live[r.kind] = JSON.parse(JSON.stringify({ day: S.day, date: r.date, stock: r.stock, o: r.o, px: r.s.price, s, x, done: [...r.done], patience: r.patience.map(p => ({ kind: p.kind, msg: p.msg, ev: p.ev && p.ev.id })) }));
+};
+function saved(kind) { const L = S.live[kind]; return L && (kind === 'daily' ? L.date === today() : L.day === S.day) ? L : null; }
+/** Puts the player back where they left. Returns false if a game update changed that day's market. */
+function resumeDay(kind) {
+  const L = saved(kind); if (!L) return false; const day = generateDay(L.stock, L.o); if (day.px[L.s.t] !== L.px) { delete S.live[kind]; return false; }
+  openDay(kind, L.stock, L.o, day); const r = run, s = r.s; if (r.coach) replayCoach(L); Object.assign(s, L.s); s.events = []; Object.assign(r, L.x);
+  r.date = L.date; r.done = new Set(L.done); r.patience = L.patience.map(p => ({ ...p, ev: day.events.find(e => e.id === p.ev) })); uiKey = ''; side(); if (!r.coach) band('Welcome back!', 'good', 2); return true;
+}
+function replayCoach(L) {
+  const s = run.s, I = L.s.inputs; let k = 0; s.cash = s.start = L.s.start; s.lossLimit = L.s.lossLimit; replaying = true;
+  try {
+    for (const [t, n, v, aiming] of L.x.log) {
+      while (s.t < t || k < n) { if (k < n && I[k][0] <= s.t) { const [, what, ...a] = I[k++]; if (what === 'enter') s.enter(...a); else if (what === 'half') s.sellHalf(); else if (what === 'stop') s.moveStop(...a); else s.exit(); } else s.step(); }
+      aim = aiming ? {} : null; if (run.coach) coachNext(v);
+    }
+  } finally { aim = null; replaying = false; }
 }
 function begin(r) { run = Object.assign({ acc: 0, frac: 0, focus: 1, xp: 0, patience: [], done: new Set(), lastR: 0, countdown: 99, seenHint: -1, newsSeen: 0, idleT: 0, mood: 0 }, r); aim = null; dragStop = null; dragAim = null; paused = false; uiKey = ''; run.lesson = !!run.coach; coachOffUI(); $('game').classList.toggle('lesson', run.lesson); for (const k of [1, 2]) $('game').classList.toggle('lv' + k, run.lesson && S.day === k); Chart.reset(); Desk.parts = []; $('bubble').classList.remove('on'); sayUntil = 0; $('band').className = ''; show('game'); closeOverlay(); riskButtons(); side(); }
 
@@ -1122,7 +1152,7 @@ function afterStep() {
   if (s.t % 40 === 0) { let a = 0; for (let i = Math.max(1, s.t - 40); i <= s.t; i++) a += Math.abs(r.day.px[i] - r.day.px[i - 1]); Sound.target = clamp(a / 40 / r.day.atr * 3.4 - .12, .12, .95); if (!s.pos && !s.locked) { r.idleT++; if (r.idleT % 16 === 15 && !r.coach) say(pickLine('quiet'), 0); } }
 }
 function drain() {
-  const r = run, s = r.s, ev = s.events; s.events = [];
+  const r = run, s = r.s, ev = s.events; s.events = []; if (!ev.length) return;
   for (const e of ev) {
     if (e.type === 'enter') { r.lastR = 0; r.idleT = 0; Chart.snap = 1; Desk.pop(); Sound.play('enter'); if (navigator.vibrate) try { navigator.vibrate(18); } catch (x) { } }
     if (e.type === 'half') { Sound.play('half'); band('Banked ' + signed(e.gain), 'good', 1.8); if (e.gain > 0) goalHit('half'); if (!r.coach) say(pickLine('half'), 1); }
@@ -1131,6 +1161,7 @@ function drain() {
     if (e.type === 'close') closed(e.trade);
     if (e.type === 'over' && r.kind !== 'practice') { cancelAim(); Sound.play('bell'); finishDay(); return; }
   }
+  Save.write();
 }
 function closed(tr) {
   const r = run, v = streakVerdict(tr), j = tr.judge; dragStop = null; if (tr.r >= 2) { Sound.play('win'); Desk.confetti(60); } else Sound.play(tr.why === 'stop' && tr.r < 0 ? 'stop' : 'exit'); Desk.pop();
@@ -1154,7 +1185,7 @@ const vols = (e, a, b) => ({ vol: [Math.round(e.t0 / TPC) + a, Math.round(e.t0 /
 
 function* ask(q, opts, right, good, bad, spot) {
   const ok = (yield { freeze: true, say: q, btns: opts, spot }) === right;
-  Sound.play(ok ? 'patience' : 'cancel'); if (ok) { addXP(20); band('Right! +20 XP', 'good', 2); }
+  if (!replaying) Sound.play(ok ? 'patience' : 'cancel'); if (ok && !replaying) { addXP(20); band('Right! +20 XP', 'good', 2); }
   yield tell(ok ? good : bad, spot); return ok;
 }
 /** Walks through one trade: tap, set the stop, tap again. Returns false if the player passed. */
@@ -1291,13 +1322,13 @@ const COACH = {
 /** Moves the lesson on. `v` is what the player tapped, if anything. */
 function coachNext(v) {
   const r = run, C = r.coach; if (C.cur && C.cur.call) $(C.cur.call).classList.remove('call');
-  const n = C.gen.next(v), q = C.cur = n.done ? null : n.value; C.at = performance.now(); uiKey = '';
+  r.log.push([r.s.t, r.s.inputs.length, v, !!aim]); const n = C.gen.next(v), q = C.cur = n.done ? null : n.value; C.at = performance.now(); uiKey = '';
   sayUntil = 0; $('bubble').classList.remove('on'); r.freeze = !!(q && q.freeze); r.spot = q && q.spot;
   $('game').classList.toggle('teach', !!(q && q.btns)); $('game').classList.toggle('showrisk', !!(q && q.risk)); $('next').innerHTML = q && q.btns ? q.btns.map((b, i) => `<button class="btn big" data-i="${i}">${b}</button>`).join('') : '';
   if (!q) { r.coach = null; return; }
   if (q.say) say(q.say, 9, 1e6); if (q.call) $(q.call).classList.add('call');
 }
-function coachTap(i) { const C = run && run.coach; if (mode !== 'live' || paused || overlayOn() || !C || !C.cur || performance.now() - C.at < 300) return; if (C.cur.btns ? C.cur.btns[i] == null : i !== 'pass') return; Sound.play('click'); coachNext(i); }
+function coachTap(i) { const C = run && run.coach; if (mode !== 'live' || paused || overlayOn() || !C || !C.cur || performance.now() - C.at < 300) return; if (C.cur.btns ? C.cur.btns[i] == null : i !== 'pass') return; Sound.play('click'); coachNext(i); Save.write(); }
 function coachTick() { const r = run; if (!r.coach.cur) coachNext(); for (let i = 0; i < 9 && r.coach && r.coach.cur.until && r.coach.cur.until(); i++) coachNext(); }
 function coachOff() { run.coach = null; run.spot = null; run.freeze = false; coachOffUI(); }
 
@@ -1340,7 +1371,7 @@ function bindInput() {
     if (!run.s.pos) return; const y = e.clientY - $('chart').getBoundingClientRect().top; if (Math.abs(y - Chart.y(run.s.pos.stop)) < 36) { dragStop = { id: e.pointerId, y: e.clientY, stop: run.s.pos.stop, ppu: Chart.ppu() }; Chart.frozen = true; e.preventDefault(); } });
   $('next').addEventListener('click', e => { const b = e.target.closest('[data-i]'); if (b) coachTap(+b.dataset.i); }); $('bPass').onclick = () => coachTap('pass');
   $('bHalf').onclick = () => act('half'); $('bExit').onclick = () => act('exit'); $('bBE').onclick = () => act('be'); $('bSkip').onclick = () => { if (run) { run.ff = true; } }; $('hPause').onclick = () => pause(true);
-  window.addEventListener('blur', () => { if (aim) cancelAim(); }); document.addEventListener('visibilitychange', () => { Sound.hide(document.hidden); if (document.hidden) { Save.write(); if (mode === 'live' && !overlayOn()) pause(true); } lastFrame = 0; });
+  window.addEventListener('blur', () => { if (aim) cancelAim(); }); document.addEventListener('visibilitychange', () => { Sound.hide(document.hidden); if (document.hidden) { Save.write(); if (mode === 'live' && !overlayOn()) pause(true); } lastFrame = 0; }); window.addEventListener('pagehide', () => Save.write());
   document.addEventListener('contextmenu', e => e.preventDefault()); for (const g of ['gesturestart', 'gesturechange']) document.addEventListener(g, e => e.preventDefault()); document.addEventListener('dblclick', e => e.preventDefault()); $('game').addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive: false }); document.addEventListener('touchend', () => Sound.init(), { passive: true });
   $('over').addEventListener('click', e => { const a = e.target.closest('[data-a]'); if (a) action(a.dataset.a, a); }); $('menuBody').addEventListener('click', e => { const a = e.target.closest('[data-a]'); if (a) action(a.dataset.a, a); }); $('recapBody').addEventListener('click', e => { const a = e.target.closest('[data-a]'); if (a) action(a.dataset.a, a); });
   $('tPlay').onclick = () => { Sound.init(); Sound.play('click'); startPre('career'); }; $('rMenu').onclick = () => { Sound.play('click'); title(); }; $('mBack').onclick = () => { Sound.play('click'); Save.write(); title(); };
@@ -1348,14 +1379,14 @@ function bindInput() {
 }
 function setRisk(i) { if (!run || !run.riskOn) return; S.risk = i; Sound.play('click'); riskButtons(); }
 function riskButtons() { const r = $('risk'); r.style.visibility = run.riskOn ? '' : 'hidden'; const g = r.querySelector('div'); g.innerHTML = CFG.acct.risks.map((x, i) => `<button aria-pressed="${i === S.risk}" aria-label="Risk ${x * 100} percent">${x * 100}%</button>`).join(''); [...g.children].forEach((b, i) => b.onclick = () => setRisk(i)); }
-function pause(on) { if (on) { if (paused || mode !== 'live' || run.over) return; cancelAim(); paused = true; const g = goalText(); overlay(`<h2>Paused</h2>${run.kind === 'career' ? (run.lesson ? '' : `<p class="sub">Goal: ${g.text} (${g.have}/${g.n})</p>`) : ''}<button class="btn big" data-a="resume">Resume</button>${run.kind === 'practice' ? '<button class="btn" data-a="stopPractice">Leave practice</button>' : '<button class="btn" data-a="endDay">Call it a day</button>'}<label class="set">Music<input type="range" min="0" max="1" step=".05" value="${S.set.music}" data-set="music"></label><label class="set">Effects<input type="range" min="0" max="1" step=".05" value="${S.set.sfx}" data-set="sfx"></label>`); bindSettings($('panel')); } else { paused = false; closeOverlay(); lastFrame = 0; Save.write(); } }
+function pause(on) { if (on) { if (paused || mode !== 'live' || run.over) return; cancelAim(); paused = true; const g = goalText(); overlay(`<h2>Paused</h2>${run.kind === 'career' ? (run.lesson ? '' : `<p class="sub">Goal: ${g.text} (${g.have}/${g.n})</p>`) : ''}<button class="btn big" data-a="resume">Resume</button>${run.kind === 'practice' ? '<button class="btn" data-a="stopPractice">Leave practice</button>' : `<button class="btn" data-a="leave">Save and exit</button>${run.lesson ? '' : '<button class="link" data-a="endDay">End the day now</button>'}`}<label class="set">Music<input type="range" min="0" max="1" step=".05" value="${S.set.music}" data-set="music"></label><label class="set">Effects<input type="range" min="0" max="1" step=".05" value="${S.set.sfx}" data-set="sfx"></label>`); bindSettings($('panel')); Save.write(); } else { paused = false; closeOverlay(); lastFrame = 0; Save.write(); } }
 function action(a, el) {
   Sound.init(); Sound.play('click');
-  if (a === 'resume') pause(false); if (a === 'endDay') { paused = false; closeOverlay(); const s = run.s; if (s.pos) s.exit(); s.over = true; drain(); if (mode === 'live') finishDay(); }
+  if (a === 'resume') pause(false); if (a === 'leave') { Save.write(); paused = false; closeOverlay(); title(); } if (a === 'endDay') { paused = false; closeOverlay(); const s = run.s; if (s.pos) s.exit(); s.over = true; drain(); if (mode === 'live') finishDay(); }
   if (a === 'again') { closeOverlay(); startPractice(run.type); } if (a === 'stopPractice') { paused = false; closeOverlay(); run = null; menu('playbook'); } if (a === 'practice') startPractice(el.dataset.k); if (a === 'close') { closeOverlay(); }
   if (a === 'copy') copyText(S.daily[today()].text, el); if (a === 'hat') { S.hat = el.dataset.k; Save.write(); menu('settings', true); } if (a === 'askReset') overlay('<h2>Start over?</h2><p class="sub">This erases your rank, playbook, cash and stats on this device.</p><button class="btn big" data-a="close">Keep everything</button><button class="link" data-a="reset">Erase my progress</button>'); if (a === 'reset') { S = Save.reset(); closeOverlay(); title(); }
   if (a === 'install' && installer) { const p = installer; installer = null; p.prompt(); p.userChoice.then(() => { if (mode === 'menu') menu('settings', true); }); }
-  if (a === 'skipLessons') { S.day = 7; S.toured = true; S.goal = null; Save.write(); closeOverlay(); startPre('career'); }
+  if (a === 'skipLessons') { S.day = 7; S.toured = true; S.goal = null; delete S.live.career; Save.write(); closeOverlay(); startPre('career'); }
 }
 function copyText(t, el) { const ok = () => { el.textContent = 'Copied'; }; const fb = () => { const a = document.createElement('textarea'); a.value = t; a.setAttribute('readonly', ''); a.style.cssText = 'position:fixed;left:0;top:0;opacity:0;font-size:16px;-webkit-user-select:text;user-select:text'; document.body.appendChild(a); a.focus(); a.setSelectionRange(0, t.length); let good = false; try { good = document.execCommand('copy'); } catch (e) { } a.remove(); if (good) ok(); else overlay(`<h2>Your result</h2><pre style="-webkit-user-select:text;user-select:text;white-space:pre-wrap;font:inherit">${t}</pre><button class="btn" data-a="close">Close</button>`); }; if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok, fb); else fb(); }
 
@@ -1369,7 +1400,7 @@ function finishDay() {
     S.cash = s.cash; S.grades[g.grade] = (S.grades[g.grade] || 0) + 1; S.xp += r.xp; if (wasBoss) { S.boss = false; if ('SABC'.includes(g.grade)) { S.rank++; promo = S.rank; } else { bossFail = true; S.bossWait = 1; } } else if (S.bossWait) S.bossWait--;
     S.day++; S.attempt = 0; if (S.cash < CFG.acct.refundBelow) { S.cash = CFG.acct.start; S.refunds++; refund = true; } if (S.rank < 4 && S.day > 7 && S.xp >= CFG.ranks[S.rank + 1] && !S.bossWait) S.boss = true; if (r.goalDone) { S.goalsDone = currentGoal().at + 1; S.goal = null; }
   } else { S.xp += r.xp; S.daily[r.date] = { started: true, grade: g.grade, r: g.r, text: dailyText(r, g) }; }
-  Save.write(); r.recapAt = performance.now(); if (promo) setTimeout(() => Sound.play('promo'), 300); else Sound.play('stamp');
+  delete S.live[r.kind]; Save.write(); r.recapAt = performance.now(); if (promo) setTimeout(() => Sound.play('promo'), 300); else Sound.play('stamp');
   const gl = r.kind === 'career' ? goalText() : null, traps = r.patience.filter(p => p.kind === 'trap').length, ins = (b, ch, col, t) => `<div class="ins"><span class="b" style="background:${col}" aria-hidden="true">${ch}</span><div><b>${b}</b><p>${t}</p></div></div>`;
   const next = CFG.ranks[S.rank + 1], prev = CFG.ranks[S.rank], P = PERKS[promo];
   const tip = notes.worst ? ins('Fix this', '!', 'var(--down)', notes.worst.text) : notes.best ? ins('Best move', '★', 'var(--sun)', notes.best.text) : '';
@@ -1388,10 +1419,10 @@ function dailyText(r, g) { const w = r.s.trades.map(t => t.pnl > 0 ? '●' : '�
 
 /* ---- title and menus ---- */
 function title() {
-  run = null; Sound.setSlow(false); Sound.target = .42; const d = S.daily[today()], isNew = S.day === 1; $('tPlay').textContent = isNew ? 'Play' : S.boss ? 'Boss Day' : 'Play Day ' + S.day;
-  $('tStatus').textContent = isNew ? 'Never traded? Perfect. Learn it by playing.' : LESSONS[S.day] ? `Training day ${S.day} of 6: ${LESSONS[S.day].name}` : `${RANKS[S.rank]}, ${money(S.cash)}, streak ${S.streak}`;
-  $('tRow').innerHTML = (isNew ? '<button class="btn small" data-m="skip">I already trade</button>' : `<button class="btn small" data-m="daily">${d ? (d.grade ? 'Daily: ' + d.grade : 'Daily: used') : 'Daily Challenge'}</button><button class="btn small" data-m="playbook">Playbook</button><button class="btn small" data-m="stats">Career</button>`) + '<button class="btn small" data-m="settings">Settings</button>';
-  $('tRow').querySelectorAll('button').forEach(b => b.onclick = () => { Sound.init(); Sound.play('click'); const m = b.dataset.m; if (m === 'daily') { if (d) menu('daily'); else if (S.day < 7) overlay('<h2>Daily Challenge</h2><p class="sub">Finish your six training days first.</p><button class="btn big" data-a="close">Keep learning</button><button class="link" data-a="skipLessons">Skip the lessons</button>'); else startPre('daily'); } else if (m === 'skip') overlay('<h2>Skip training?</h2><p class="sub">Six short days teach you everything. Skipping turns it all on now.</p><button class="btn big" data-a="close">Keep the lessons</button><button class="link" data-a="skipLessons">Skip them</button>'); else menu(m); }); show('title');
+  run = null; Sound.setSlow(false); Sound.target = .42; const d = S.daily[today()], isNew = S.day === 1, more = saved('career'), moreDaily = saved('daily'); $('tPlay').textContent = more ? 'Resume Day ' + S.day : isNew ? 'Play' : S.boss ? 'Boss Day' : 'Play Day ' + S.day;
+  $('tStatus').textContent = isNew && !more ? 'Never traded? Perfect. Learn it by playing.' : LESSONS[S.day] ? `Training day ${S.day} of 6: ${LESSONS[S.day].name}` : `${RANKS[S.rank]}, ${money(S.cash)}, streak ${S.streak}`;
+  $('tRow').innerHTML = (isNew ? '<button class="btn small" data-m="skip">I already trade</button>' : `<button class="btn small" data-m="daily">${d ? (d.grade ? 'Daily: ' + d.grade : moreDaily ? 'Resume Daily' : 'Daily: used') : 'Daily Challenge'}</button><button class="btn small" data-m="playbook">Playbook</button><button class="btn small" data-m="stats">Career</button>`) + '<button class="btn small" data-m="settings">Settings</button>';
+  $('tRow').querySelectorAll('button').forEach(b => b.onclick = () => { Sound.init(); Sound.play('click'); const m = b.dataset.m; if (m === 'daily') { if (moreDaily) startPre('daily'); else if (d) menu('daily'); else if (S.day < 7) overlay('<h2>Daily Challenge</h2><p class="sub">Finish your six training days first.</p><button class="btn big" data-a="close">Keep learning</button><button class="link" data-a="skipLessons">Skip the lessons</button>'); else startPre('daily'); } else if (m === 'skip') overlay('<h2>Skip training?</h2><p class="sub">Six short days teach you everything. Skipping turns it all on now.</p><button class="btn big" data-a="close">Keep the lessons</button><button class="link" data-a="skipLessons">Skip them</button>'); else menu(m); }); show('title');
 }
 let installer = null; // Chrome and Edge hand over an install prompt; iPhone has no such thing
 const installed = () => navigator.standalone === true || ['standalone', 'fullscreen'].some(m => matchMedia(`(display-mode: ${m})`).matches);
