@@ -18,11 +18,13 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
-      - name: Check the guided days and the market balance
-        run: node tests/lesson-test.js && node tests/balance-test.js
+      - name: Check the guided days, the market balance and the file lists
+        run: node tests/lesson-test.js && node tests/balance-test.js && node tests/site-test.js
+      - name: Stamp this version onto the scripts and styles
+        run: cp -R site _site && sh .github/scripts/stamp.sh _site "${GITHUB_SHA::7}" && node tests/site-test.js _site
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4

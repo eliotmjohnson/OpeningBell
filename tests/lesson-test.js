@@ -1,9 +1,6 @@
 // Checks that every guided day plays out the way it is taught. Usage: node tests/lesson-test.js
 // "node tests/lesson-test.js find" searches for seeds that work.
-const fs = require('fs'), path = require('path');
-const html = fs.readFileSync(path.join(__dirname, '../site/index.html'), 'utf8');
-const a = html.indexOf("'use strict';"), b = html.indexOf('7. SAVING');
-const G = new Function(html.slice(a, html.lastIndexOf('/*', b)) + ';return { generateDay, LESSONS, lessonOptions, lessonStock, detect, makeView };')();
+const G = require('./engine')('generateDay, LESSONS, lessonOptions, lessonStock, detect, makeView');
 function problems(d) {
   const L = G.LESSONS[d], day = G.generateDay(G.lessonStock(d), G.lessonOptions(d)), want = L.script.filter(x => x.type), out = [];
   if (day.events.length !== want.length) return ['wrong number of setups'];

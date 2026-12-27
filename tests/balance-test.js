@@ -1,10 +1,6 @@
 // Balance test for Opening Bell. Usage: node tests/balance-test.js [days]   (default 2000 per player)
-// It loads the engine out of index.html, so it always tests the shipped game.
-const fs = require('fs'), path = require('path');
-const html = fs.readFileSync(path.join(__dirname, '../site/index.html'), 'utf8');
-const a = html.indexOf("'use strict';"), b = html.indexOf('7. SAVING'); // sections 1 to 6: no graphics, no browser
-const code = html.slice(a, html.lastIndexOf('/*', b));
-const G = new Function(code + ';return { makePremarket, generateDay, runBot, BOTS };')();
+// It loads the engine from site/js/engine, so it always tests the shipped game.
+const G = require('./engine')('makePremarket, generateDay, runBot, BOTS');
 const DAYS = +process.argv[2] || 2000, st = {}, tiers = {}; let real = 0, traps = 0;
 for (const k in G.BOTS) st[k] = { n: 0, w: 0, r: 0, rr: 0, win: 0, loss: 0, losing: 0, pnl: 0 };
 for (let i = 0; i < DAYS; i++) {
