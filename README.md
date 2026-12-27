@@ -4,11 +4,21 @@ A cartoon day trading game. The first six days teach trading from zero, one tap 
 
 **Play:** https://eliotmjohnson.github.io/OpeningBell/
 
-The whole game is `index.html`: no build step, no dependencies. `manifest.webmanifest`, `sw.js` and `icons/` make it installable, full screen and playable offline. Open it in a browser to play locally.
+## What is where
 
-- `node lesson-test.js` checks that each guided day plays out the way it is taught (`find` searches for new seeds)
-- `node balance-test.js` checks that good trading beats bad trading over thousands of simulated days
+| Folder | What it holds |
+| --- | --- |
+| `site/` | The published game. `index.html` is the whole game; the rest makes it installable and playable offline |
+| `tests/` | Checks for the lessons and the market |
+| `.github/` | Tests and deploys every push to `main` |
 
-Pushing to `main` runs both checks and deploys to GitHub Pages.
+## Run it
+
+Open `site/index.html` in a browser. There is nothing to build or install.
+
+## Test it
+
+- `node tests/lesson-test.js` checks that each guided day plays out the way it is taught (`find` searches for new seeds)
+- `node tests/balance-test.js` checks that good trading beats bad trading over thousands of simulated days
 
 This is a game with simulated markets. It is not financial advice, and real day trading is much harder.

@@ -1,7 +1,7 @@
-// Checks that every guided day plays out the way it is taught. Usage: node lesson-test.js
-// "node lesson-test.js find" searches for seeds that work.
+// Checks that every guided day plays out the way it is taught. Usage: node tests/lesson-test.js
+// "node tests/lesson-test.js find" searches for seeds that work.
 const fs = require('fs'), path = require('path');
-const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+const html = fs.readFileSync(path.join(__dirname, '../site/index.html'), 'utf8');
 const a = html.indexOf("'use strict';"), b = html.indexOf('7. SAVING');
 const G = new Function(html.slice(a, html.lastIndexOf('/*', b)) + ';return { generateDay, LESSONS, lessonOptions, lessonStock, detect, makeView };')();
 function problems(d) {

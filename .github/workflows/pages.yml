@@ -19,10 +19,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Check the guided days and the market balance
-        run: node lesson-test.js && node balance-test.js
-      - name: Collect the site
-        run: mkdir _site && cp -R index.html manifest.webmanifest sw.js favicon.ico apple-touch-icon.png icons _site/
+        run: node tests/lesson-test.js && node tests/balance-test.js
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
       - id: deployment
         uses: actions/deploy-pages@v4

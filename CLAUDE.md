@@ -4,11 +4,17 @@ A cartoon day trading game that teaches trading from zero. Days 1 to 6 are guide
 
 ## Commands
 
-- `python3 -m http.server 8765` then open http://127.0.0.1:8765/ to play locally
-- `node lesson-test.js`: every guided day still plays out as taught. `node lesson-test.js find` searches for new seeds
-- `node balance-test.js`: must end with `PASS: Disciplined > Novice > Random > Gambler`
+- `python3 -m http.server 8765 -d site`, then open http://127.0.0.1:8765/ to play locally
+- `node tests/lesson-test.js`: every guided day still plays out as taught. `node tests/lesson-test.js find` searches for new seeds
+- `node tests/balance-test.js`: must end with `PASS: Disciplined > Novice > Random > Gambler`
 
-Run both tests before pushing. A push to `main` runs them again and deploys to GitHub Pages. The repo is public. `day-trading-game-prompt.md` is the original brief, kept local on purpose: do not commit it.
+Run both tests before pushing. A push to `main` runs them again and deploys to GitHub Pages. The repo is public. `docs/day-trading-game-prompt.md` is the original brief, kept local and ignored by git on purpose: do not commit it.
+
+## Layout
+
+- `site/`: exactly what gets published, nothing else. Its paths are the live URLs, so keep `sw.js`, `favicon.ico` and `apple-touch-icon.png` at its top level.
+- `tests/`: Node checks that load the engine out of `site/index.html`
+- `docs/`: background reading, not published
 
 ## Product rules
 
@@ -20,7 +26,7 @@ Run both tests before pushing. A push to `main` runs them again and deploys to G
 
 ## Code
 
-Everything is in `index.html`: inline CSS and JS, canvas art, no build step, no dependencies. Numbered banner comments split the script into sections. The tests load the script up to the `7. SAVING` banner, so keep the market, session and scoring code above it and free of DOM access.
+The game is one file by design, `site/index.html`: inline CSS and JS, canvas art, no build step, no dependencies. It must also run when opened straight from disk. Numbered banner comments split the script into sections. The tests load the script up to the `7. SAVING` banner, so keep the market, session and scoring code above it and free of DOM access.
 
 - **Market:** `generateDay(stock, opts)` is seeded and must stay deterministic. Changing the generator, tickers or company list changes every day: re-run both tests, and find new lesson seeds if needed.
 - **Session:** the rules of one day (`enter`, `sellHalf`, `moveStop`, `exit`, `step`). Player actions are recorded in `inputs`.
@@ -39,4 +45,4 @@ A day in progress is kept in `S.live.career` or `S.live.daily`. `keepRun` stores
 ### Screens and PWA
 
 - Lay out with `--sat`, `--sar`, `--sab`, `--sal` (safe-area insets, which can differ per side, as on iPhone Duo). Nothing tappable may sit under an inset.
-- `sw.js` is network first with an offline copy. If you add, rename or remove a site file, update `FILES`, bump `CACHE`, and update the copy step in `.github/workflows/pages.yml`.
+- `sw.js` is network first with an offline copy. If you add, rename or remove a site file, update `FILES` and bump `CACHE`.
